@@ -189,8 +189,12 @@
     // Endpoint de Groq (compatible con el formato de OpenAI)
     const API_URL = "https://api.groq.com/openai/v1/chat/completions";
 
-    // Modelo a usar (podés cambiarlo por otro disponible en Groq)
-    const MODELO = "llama-3.3-70b-versatile";
+    // Endpoint que lista los modelos disponibles en tu cuenta de Groq
+    const MODELOS_URL = "https://api.groq.com/openai/v1/models";
+
+    // Modelo preferido. Si Groq ya no lo ofrece, Jarvis elige solo
+    // otro modelo de chat disponible (ver elegirModeloDisponible).
+    let modeloActual = "openai/gpt-oss-120b";
 
     /* ==========================================================
        REFERENCIAS A ELEMENTOS DEL DOM
@@ -241,7 +245,35 @@
      * @param {string} mensaje
      * @returns {Promise<string>}
      */
-    async function preguntarALaIA(mensaje) {
+    /**
+     * Pide a Groq la lista de modelos y elige uno de chat.
+     * Descarta los que no sirven para conversar (audio, voz, moderación).
+     * @returns {Promise<string>} El id del modelo elegido.
+     */
+    async function elegirModeloDisponible() {
+      const respuesta = await fetch(MODELOS_URL, {
+        headers: { "Authorization": "Bearer " + API_KEY }
+      });
+      if (!respuesta.ok) {
+        throw new Error("Error " + respuesta.status + " al listar modelos: " + await respuesta.text());
+      }
+
+      const datos = await respuesta.json();
+      const noChat = /whisper|tts|guard|playai|orpheus|speech|audio|compound/i;
+      const ids = datos.data
+        .filter(m => m.active !== false && !noChat.test(m.id))
+        .map(m => m.id);
+
+      // Orden de preferencia: los modelos grandes primero
+      const preferencias = [/gpt-oss-120b/, /llama.*70b/, /gpt-oss/, /llama/, /./];
+      for (const patron of preferencias) {
+        const encontrado = ids.find(id => patron.test(id));
+        if (encontrado) return encontrado;
+      }
+      throw new Error("Tu cuenta de Groq no tiene modelos de chat disponibles.");
+    }
+
+    async function preguntarALaIA(mensaje, reintento = false) {
       const respuesta = await fetch(API_URL, {
         method: "POST",
         headers: {
@@ -249,7 +281,7 @@
           "Authorization": "Bearer " + API_KEY
         },
         body: JSON.stringify({
-          model: MODELO,
+          model: modeloActual,
           messages: [
             { role: "user", content: mensaje }
           ]
@@ -259,6 +291,14 @@
       // Si la API devuelve un error, lo mostramos con su detalle
       if (!respuesta.ok) {
         const detalle = await respuesta.text();
+
+        // Modelo inexistente: elegimos otro disponible y reintentamos una vez
+        if (respuesta.status === 404 && detalle.includes("model_not_found") && !reintento) {
+          modeloActual = await elegirModeloDisponible();
+          console.log("Jarvis ahora usa el modelo:", modeloActual);
+          return preguntarALaIA(mensaje, true);
+        }
+
         throw new Error("Error " + respuesta.status + ": " + detalle);
       }
 
