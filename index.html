@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agente Freelancer</title>
+
+  <style>
+    /* ==========================================================
+       ESTILOS GENERALES
+       Variables de color en un solo lugar para cambiarlas fácil.
+       ========================================================== */
+    :root {
+      --color-fondo: #f4f5f7;
+      --color-panel: #ffffff;
+      --color-primario: #2f6fed;
+      --color-texto: #1f2328;
+      --color-suave: #6b7280;
+      --color-borde: #e1e4e8;
+      --color-usuario: #2f6fed;
+      --color-agente: #eef1f5;
+      --radio: 12px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--color-fondo);
+      color: var(--color-texto);
+      height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    /* Contenedor principal de la app */
+    .app {
+      width: 100%;
+      max-width: 760px;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--color-panel);
+      border: 1px solid var(--color-borde);
+      border-radius: var(--radio);
+      overflow: hidden;
+    }
+
+    /* ==========================================================
+       1) ENCABEZADO
+       ========================================================== */
+    .encabezado {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--color-borde);
+    }
+
+    .encabezado h1 {
+      font-size: 1.25rem;
+    }
+
+    .encabezado p {
+      font-size: 0.875rem;
+      color: var(--color-suave);
+    }
+
+    /* ==========================================================
+       2) CAJA DE CONVERSACIÓN
+       ========================================================== */
+    .conversacion {
+      flex: 1;                /* ocupa todo el espacio disponible */
+      overflow-y: auto;       /* scroll cuando hay muchos mensajes */
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Burbuja de mensaje (base común) */
+    .mensaje {
+      max-width: 80%;
+      padding: 10px 14px;
+      border-radius: var(--radio);
+      line-height: 1.45;
+      white-space: pre-wrap;  /* respeta saltos de línea de la IA */
+      word-wrap: break-word;
+    }
+
+    /* Mensaje del usuario: a la derecha, azul */
+    .mensaje.usuario {
+      align-self: flex-end;
+      background: var(--color-usuario);
+      color: #fff;
+    }
+
+    /* Mensaje del agente: a la izquierda, gris claro */
+    .mensaje.agente {
+      align-self: flex-start;
+      background: var(--color-agente);
+    }
+
+    /* Mensaje de error */
+    .mensaje.error {
+      align-self: flex-start;
+      background: #fdecec;
+      color: #b42318;
+    }
+
+    /* ==========================================================
+       3) ZONA DE ENTRADA (cuadro de texto + botón)
+       ========================================================== */
+    .entrada {
+      display: flex;
+      gap: 8px;
+      padding: 12px;
+      border-top: 1px solid var(--color-borde);
+    }
+
+    .entrada textarea {
+      flex: 1;
+      resize: none;
+      padding: 10px 12px;
+      font: inherit;
+      border: 1px solid var(--color-borde);
+      border-radius: var(--radio);
+      outline: none;
+    }
+
+    .entrada textarea:focus {
+      border-color: var(--color-primario);
+    }
+
+    .entrada button {
+      padding: 0 20px;
+      font: inherit;
+      font-weight: 600;
+      color: #fff;
+      background: var(--color-primario);
+      border: none;
+      border-radius: var(--radio);
+      cursor: pointer;
+    }
+
+    .entrada button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="app">
+
+    <!-- 1) ENCABEZADO con el nombre del agente -->
+    <header class="encabezado">
+      <h1 id="nombre-agente">Agente Freelancer</h1>
+      <p>Tu asistente de IA para el trabajo independiente</p>
+    </header>
+
+    <!-- 2) CAJA DE CONVERSACIÓN (arranca vacía) -->
+    <main class="conversacion" id="conversacion"></main>
+
+    <!-- 3) CUADRO DE TEXTO + BOTÓN ENVIAR -->
+    <form class="entrada" id="formulario">
+      <textarea
+        id="campo-mensaje"
+        rows="2"
+        placeholder="Escribí tu mensaje..."
+        required
+      ></textarea>
+      <button type="submit" id="boton-enviar">Enviar</button>
+    </form>
+
+  </div>
+
+  <script>
+    /* ==========================================================
+       CONFIGURACIÓN
+       ========================================================== */
+
+    // Pegá acá tu API key de Groq (empieza con "gsk_").
+    // ⚠️ No subas este archivo con la key real a un repositorio público.
+    const API_KEY = "PEGA_TU_API_KEY_DE_GROQ_ACA";
+
+    // Endpoint de Groq (compatible con el formato de OpenAI)
+    const API_URL = "https://api.groq.com/openai/v1/chat/completions";
+
+    // Modelo a usar (podés cambiarlo por otro disponible en Groq)
+    const MODELO = "llama-3.3-70b-versatile";
+
+    /* ==========================================================
+       REFERENCIAS A ELEMENTOS DEL DOM
+       ========================================================== */
+    const cajaConversacion = document.getElementById("conversacion");
+    const formulario = document.getElementById("formulario");
+    const campoMensaje = document.getElementById("campo-mensaje");
+    const botonEnviar = document.getElementById("boton-enviar");
+
+    /* ==========================================================
+       FUNCIONES DE INTERFAZ
+       ========================================================== */
+
+    /**
+     * Agrega una burbuja de mensaje a la caja de conversación.
+     * @param {string} texto - Contenido del mensaje.
+     * @param {"usuario"|"agente"|"error"} tipo - Quién lo envía.
+     * @returns {HTMLElement} La burbuja creada (por si hay que editarla).
+     */
+    function agregarMensaje(texto, tipo) {
+      const burbuja = document.createElement("div");
+      burbuja.className = "mensaje " + tipo;
+      burbuja.textContent = texto; // textContent evita inyectar HTML
+      cajaConversacion.appendChild(burbuja);
+
+      // Scroll automático hasta el último mensaje
+      cajaConversacion.scrollTop = cajaConversacion.scrollHeight;
+      return burbuja;
+    }
+
+    /**
+     * Habilita o deshabilita la zona de entrada mientras se espera respuesta.
+     * @param {boolean} ocupado
+     */
+    function setOcupado(ocupado) {
+      botonEnviar.disabled = ocupado;
+      campoMensaje.disabled = ocupado;
+      botonEnviar.textContent = ocupado ? "..." : "Enviar";
+    }
+
+    /* ==========================================================
+       CONEXIÓN CON LA IA (GROQ)
+       ========================================================== */
+
+    /**
+     * Envía un mensaje a la API de Groq y devuelve el texto de respuesta.
+     * Por ahora solo manda el último mensaje (sin memoria ni personalidad).
+     * @param {string} mensaje
+     * @returns {Promise<string>}
+     */
+    async function preguntarALaIA(mensaje) {
+      const respuesta = await fetch(API_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer " + API_KEY
+        },
+        body: JSON.stringify({
+          model: MODELO,
+          messages: [
+            { role: "user", content: mensaje }
+          ]
+        })
+      });
+
+      // Si la API devuelve un error, lo mostramos con su detalle
+      if (!respuesta.ok) {
+        const detalle = await respuesta.text();
+        throw new Error("Error " + respuesta.status + ": " + detalle);
+      }
+
+      const datos = await respuesta.json();
+      return datos.choices[0].message.content;
+    }
+
+    /* ==========================================================
+       EVENTOS
+       ========================================================== */
+
+    // Al enviar el formulario (clic en "Enviar")
+    formulario.addEventListener("submit", async function (evento) {
+      evento.preventDefault(); // evita que la página se recargue
+
+      const texto = campoMensaje.value.trim();
+      if (!texto) return;
+
+      // 1. Mostrar el mensaje del usuario y limpiar el campo
+      agregarMensaje(texto, "usuario");
+      campoMensaje.value = "";
+      setOcupado(true);
+
+      // 2. Mostrar un indicador mientras la IA responde
+      const pensando = agregarMensaje("Pensando...", "agente");
+
+      // 3. Pedir la respuesta y mostrarla (o el error)
+      try {
+        const respuestaIA = await preguntarALaIA(texto);
+        pensando.textContent = respuestaIA;
+      } catch (error) {
+        pensando.className = "mensaje error";
+        pensando.textContent = "No se pudo obtener respuesta. " + error.message;
+      } finally {
+        setOcupado(false);
+        campoMensaje.focus();
+      }
+    });
+
+    // Atajo: Enter envía, Shift+Enter hace salto de línea
+    campoMensaje.addEventListener("keydown", function (evento) {
+      if (evento.key === "Enter" && !evento.shiftKey) {
+        evento.preventDefault();
+        formulario.requestSubmit();
+      }
+    });
+  </script>
+
+</body>
+</html>
