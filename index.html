@@ -291,7 +291,14 @@
         pensando.textContent = respuestaIA;
       } catch (error) {
         pensando.className = "mensaje error";
-        pensando.textContent = "No se pudo obtener respuesta. " + error.message;
+        // "Failed to fetch" = el pedido ni siquiera llegó a Groq
+        // (sin internet, o el visor donde se abrió el archivo bloquea conexiones)
+        if (error.message === "Failed to fetch") {
+          pensando.textContent = "No se pudo conectar con Groq. Revisá tu internet " +
+            "y abrí el archivo en un navegador (Chrome, Edge, Firefox), no en una vista previa.";
+        } else {
+          pensando.textContent = "No se pudo obtener respuesta. " + error.message;
+        }
       } finally {
         setOcupado(false);
         campoMensaje.focus();
