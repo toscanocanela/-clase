@@ -33,6 +33,7 @@
       background: var(--color-fondo);
       color: var(--color-texto);
       height: 100vh;
+      height: 100dvh;         /* alto real en celulares (descuenta la barra del navegador) */
       display: flex;
       justify-content: center;
       padding: 16px;
@@ -80,9 +81,55 @@
       gap: 12px;
     }
 
+    /* Texto que se ve mientras no hay mensajes */
+    .vacio {
+      margin: auto;
+      color: var(--color-suave);
+      text-align: center;
+    }
+
+    /* Fila de un mensaje: nombre arriba, burbuja y hora abajo */
+    .fila {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-width: 80%;
+      animation: aparecer 0.2s ease-out;
+    }
+
+    .fila.usuario {
+      align-self: flex-end;   /* mis mensajes a la derecha */
+      align-items: flex-end;
+    }
+
+    .fila.agente {
+      align-self: flex-start; /* los de Jarvis a la izquierda */
+      align-items: flex-start;
+    }
+
+    /* Nombre de quien habla */
+    .autor {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--color-suave);
+      padding: 0 4px;
+    }
+
+    /* Hora del mensaje */
+    .hora {
+      font-size: 0.7rem;
+      color: var(--color-suave);
+      padding: 0 4px;
+    }
+
+    /* Entrada suave de cada mensaje nuevo */
+    @keyframes aparecer {
+      from { opacity: 0; transform: translateY(6px); }
+      to   { opacity: 1; transform: none; }
+    }
+
     /* Burbuja de mensaje (base común) */
     .mensaje {
-      max-width: 80%;
       padding: 10px 14px;
       border-radius: var(--radio);
       line-height: 1.45;
@@ -90,23 +137,23 @@
       word-wrap: break-word;
     }
 
-    /* Mensaje del usuario: a la derecha, azul */
+    /* Mensaje del usuario: azul, con la esquina de abajo a la derecha recta */
     .mensaje.usuario {
-      align-self: flex-end;
       background: var(--color-usuario);
       color: #fff;
+      border-bottom-right-radius: 4px;
     }
 
-    /* Mensaje del agente: a la izquierda, gris claro */
+    /* Mensaje del agente: gris claro, con la esquina de abajo a la izquierda recta */
     .mensaje.agente {
-      align-self: flex-start;
       background: var(--color-agente);
+      border-bottom-left-radius: 4px;
     }
 
     /* Mensaje de error */
     .mensaje.error {
-      align-self: flex-start;
       background: #fdecec;
+      border-bottom-left-radius: 4px;
       color: #b42318;
     }
 
@@ -161,8 +208,10 @@
       <p>Tu asistente de IA para el trabajo independiente</p>
     </header>
 
-    <!-- 2) CAJA DE CONVERSACIÓN (arranca vacía) -->
-    <main class="conversacion" id="conversacion"></main>
+    <!-- 2) CAJA DE CONVERSACIÓN: los mensajes se van agregando uno debajo del otro -->
+    <main class="conversacion" id="conversacion">
+      <p class="vacio" id="aviso-vacio">Escribile algo a Jarvis para empezar 👋</p>
+    </main>
 
     <!-- 3) CUADRO DE TEXTO + BOTÓN ENVIAR -->
     <form class="entrada" id="formulario">
@@ -209,19 +258,51 @@
        ========================================================== */
 
     /**
-     * Agrega una burbuja de mensaje a la caja de conversación.
+     * Lleva el scroll hasta el último mensaje.
+     */
+    function bajarAlFinal() {
+      cajaConversacion.scrollTop = cajaConversacion.scrollHeight;
+    }
+
+    /**
+     * Devuelve la hora actual en formato HH:MM.
+     * @returns {string}
+     */
+    function horaActual() {
+      return new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+    }
+
+    /**
+     * Agrega un mensaje AL FINAL de la conversación, sin borrar los anteriores.
+     * Cada mensaje es una "fila" con: nombre, burbuja y hora.
      * @param {string} texto - Contenido del mensaje.
-     * @param {"usuario"|"agente"|"error"} tipo - Quién lo envía.
+     * @param {"usuario"|"agente"} autor - Quién lo envía.
      * @returns {HTMLElement} La burbuja creada (por si hay que editarla).
      */
-    function agregarMensaje(texto, tipo) {
-      const burbuja = document.createElement("div");
-      burbuja.className = "mensaje " + tipo;
-      burbuja.textContent = texto; // textContent evita inyectar HTML
-      cajaConversacion.appendChild(burbuja);
+    function agregarMensaje(texto, autor) {
+      // Al llegar el primer mensaje, sacamos el aviso de "chat vacío"
+      const avisoVacio = document.getElementById("aviso-vacio");
+      if (avisoVacio) avisoVacio.remove();
 
-      // Scroll automático hasta el último mensaje
-      cajaConversacion.scrollTop = cajaConversacion.scrollHeight;
+      const fila = document.createElement("div");
+      fila.className = "fila " + autor;
+
+      const nombre = document.createElement("span");
+      nombre.className = "autor";
+      nombre.textContent = autor === "usuario" ? "Vos" : "Jarvis";
+
+      const burbuja = document.createElement("div");
+      burbuja.className = "mensaje " + autor;
+      burbuja.textContent = texto; // textContent evita inyectar HTML
+
+      const hora = document.createElement("span");
+      hora.className = "hora";
+      hora.textContent = horaActual();
+
+      fila.append(nombre, burbuja, hora);
+      cajaConversacion.appendChild(fila); // appendChild suma, no reemplaza
+
+      bajarAlFinal();
       return burbuja;
     }
 
@@ -239,12 +320,6 @@
        CONEXIÓN CON LA IA (GROQ)
        ========================================================== */
 
-    /**
-     * Envía un mensaje a la API de Groq y devuelve el texto de respuesta.
-     * Por ahora solo manda el último mensaje (sin memoria ni personalidad).
-     * @param {string} mensaje
-     * @returns {Promise<string>}
-     */
     /**
      * Pide a Groq la lista de modelos y elige uno de chat.
      * Descarta los que no sirven para conversar (audio, voz, moderación).
@@ -273,6 +348,13 @@
       throw new Error("Tu cuenta de Groq no tiene modelos de chat disponibles.");
     }
 
+    /**
+     * Envía un mensaje a la API de Groq y devuelve el texto de respuesta.
+     * Por ahora solo manda el último mensaje (sin memoria ni personalidad).
+     * @param {string} mensaje
+     * @param {boolean} reintento - true si ya se reintentó con otro modelo.
+     * @returns {Promise<string>}
+     */
     async function preguntarALaIA(mensaje, reintento = false) {
       const respuesta = await fetch(API_URL, {
         method: "POST",
@@ -340,6 +422,7 @@
           pensando.textContent = "No se pudo obtener respuesta. " + error.message;
         }
       } finally {
+        bajarAlFinal(); // la respuesta puede ser larga: volvemos a bajar
         setOcupado(false);
         campoMensaje.focus();
       }
